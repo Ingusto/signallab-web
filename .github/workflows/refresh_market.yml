@@ -1,43 +1,57 @@
 name: Refresh Market Data
 on:
-  workflow_dispatch:
-  schedule:
-    - cron: '*/15 0-7,13-21 * * 1-5'
-
+workflow_dispatch:
+schedule:
+•  cron: '*/15 0-7,13-21 * * 1-5'
 permissions:
-  contents: write
-
+contents: write
+concurrency:
+group: refresh-market-data
+cancel-in-progress: false
 jobs:
-  refresh:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Fetch live public market prices
-        run: |
-          python3 - <<'PY'
-          import json, urllib.request, datetime
-          syms = ["^IXIC", "^GSPC", "^KS11", "^KQ11", "^VIX", "KRW=X", "SOXL", "QQQ", "BTC-USD", "ETH-USD"]
-          out = {"updated_utc": datetime.datetime.utcnow().isoformat() + "Z", "quotes": {}}
-          for s in syms:
-              try:
-                  url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(s)}?range=1d&interval=15m"
-                  req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-                  d = json.loads(urllib.request.urlopen(req, timeout=8).read().decode())
-                  m = d["chart"]["result"][0]["meta"]
-                  p = m.get("regularMarketPrice")
-                  pc = m.get("chartPreviousClose") or p
-                  out["quotes"][s] = {"price": p, "pct": round((p - pc) / pc * 100, 2) if pc else 0}
-              except Exception:
-                  pass
-          open("live_market.json", "w", encoding="utf-8").write(json.dumps(out, separators=(",", ":")))
-          print("Updated", len(out["quotes"]), "public quotes")
-          PY
-      - name: Commit live_market.json
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add live_market.json
-          git diff --cached --quiet || (git commit -m "chore: refresh live public market quotes" && git push)
+refresh:
+runs-on: ubuntu-latest
+steps:
+•  uses: actions/checkout@v4
+•  uses: actions/setup-python@v5
+with:
+python-version: '3.11'
+•  name: Fetch live public market prices
+run: |
+python3 - <<'PY'
+import json, urllib.request, datetime
+syms = ["^IXIC", "^GSPC", "^KS11", "^KQ11", "^VIX", "KRW=X", "SOXL", "QQQ", "BTC-USD", "ETH-USD"]
+out = {"updated_utc": datetime.datetime.utcnow().isoformat() + "Z", "quotes": {}}
+for s in syms:
+try:
+url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(s)}?range=1d&interval=15m"
+req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+d = json.loads(urllib.request.urlopen(req, timeout=8).read().decode())
+m = d["chart"]["result"][0]["meta"]
+p = m.get("regularMarketPrice")
+pc = m.get("chartPreviousClose") or p
+out["quotes"][s] = {"price": p, "pct": round((p - pc) / pc * 100, 2) if pc else 0}
+except Exception:
+pass
+open("live_market.json", "w", encoding="utf-8").write(json.dumps(out, separators=(",", ":")))
+print("Updated", len(out["quotes"]), "public quotes")
+PY
+•  name: Commit live_market.json
+run: |
+git config user.name "github-actions[bot]"
+git config user.email "github-actions[bot]@users.noreply.github.com"
+git add live_market.json
+if git diff --cached --quiet; then
+echo "No changes to commit"
+exit 0
+fi
+git commit -m "chore: refresh live public market quotes"
+for i in 1 2 3; do
+if git push; then
+exit 0
+fi
+echo "Push conflict (attempt $i), rebasing..."
+git pull --rebase -X theirs origin main || true
+sleep 2
+done
+exit 1
